@@ -1,6 +1,6 @@
 import argparse,configparser,hashlib,json,pathlib,struct,subprocess,zipfile,shutil,os
 p=argparse.ArgumentParser();p.add_argument('--paf',action='store_true');p.add_argument('--independent',action='store_true');args=p.parse_args()
-root=pathlib.Path('stage/ThunderbirdPortable');targets=json.loads(pathlib.Path('work/targets.json').read_text('utf-8'))
+root=pathlib.Path('stage/ThunderbirdPortable.gh');targets=json.loads(pathlib.Path('work/targets.json').read_text('utf-8'))
 
 def pe(path):
     f=pathlib.Path(path)
@@ -16,7 +16,7 @@ pe(root/'ThunderbirdPortable.exe');pe(root/'App/Thunderbird/thunderbird.exe')
 ini=configparser.ConfigParser(interpolation=None);ini.read(root/'App/AppInfo/appinfo.ini',encoding='utf-8')
 assert ini['Format']['Version']=='3.9'
 assert ini['Control']['Start']=='ThunderbirdPortable.exe'
-assert ini['Details']['AppID']=='ThunderbirdPortable-vhick'
+assert ini['Details']['AppID']=='ThunderbirdPortable.gh'
 assert not list((root/'Data/profile').iterdir()),'Do not ship an existing Thunderbird user profile'
 assert (root/'App/AppInfo/appicon.ico').is_file()
 assert (root/'Other/Source/TraceGuard.h').is_file()
@@ -47,15 +47,19 @@ zipname=pathlib.Path('dist')/targets['zip']
 with zipfile.ZipFile(zipname) as z:
     assert z.testzip() is None
     names=set(z.namelist())
-    assert 'stage/ThunderbirdPortable/ThunderbirdPortable.exe' in names or 'ThunderbirdPortable/ThunderbirdPortable.exe' in names
+    assert 'ThunderbirdPortable.gh/ThunderbirdPortable.exe' in names
+    assert all(n.startswith('ThunderbirdPortable.gh/') for n in names), 'Unexpected ZIP root'
+    assert 'ThunderbirdPortable.gh/help.html' in names
+    assert z.read('ThunderbirdPortable.gh/App/AppInfo/appinfo.ini') == (root/'App/AppInfo/appinfo.ini').read_bytes()
+    assert not any(n.startswith('ThunderbirdPortable.gh/Data/') and not n.endswith('/') for n in names), 'Private Data in ZIP'
     # ZIP must NOT carry stage/ prefix: this is also independently checked below.
     assert all(not n.startswith('stage/') for n in names),'ZIP has an unwanted stage/ parent folder'
-    assert 'ThunderbirdPortable/App/AppInfo/appinfo.ini' in names
-    assert 'ThunderbirdPortable/Data/profile/' in names
-    assert 'ThunderbirdPortable/Data/TraceGuard/' in names
-    assert 'ThunderbirdPortable/Data/plugins/' in names
-    assert 'ThunderbirdPortable/Other/Source/TraceGuard.h' in names
-    assert 'ThunderbirdPortable/App/Thunderbird/thunderbird.exe' in names
+    assert 'ThunderbirdPortable.gh/App/AppInfo/appinfo.ini' in names
+    assert 'ThunderbirdPortable.gh/Data/profile/' in names
+    assert 'ThunderbirdPortable.gh/Data/TraceGuard/' in names
+    assert 'ThunderbirdPortable.gh/Data/plugins/' in names
+    assert 'ThunderbirdPortable.gh/Other/Source/TraceGuard.h' in names
+    assert 'ThunderbirdPortable.gh/App/Thunderbird/thunderbird.exe' in names
 if args.paf:
     paf=pathlib.Path('dist')/targets['paf_independent' if args.independent else 'paf'];pe(paf)
     seven='7z'
@@ -83,8 +87,14 @@ if args.paf:
                 for block in iter(lambda:f.read(1024*1024),b''):h.update(block)
                 return h.digest()
         if digest(matches[0])!=digest(original):raise RuntimeError('Official PAF embedded file differs from the exact staged file: '+filename)
+    for item in inspection.rglob('*'):
+        parts=[part.lower() for part in item.relative_to(inspection).parts]
+        # Only top-level portable Data, not unrelated app-owned folders named data.
+        if parts and parts[0] in ('$instdir', 'thunderbirdportable.gh', '.__upb_stage'):parts=parts[1:]
+        if item.is_file() and parts and parts[0]=='data':
+            raise RuntimeError('Unexpected Data file in installer: '+str(item))
     print('Verified extracted PAF payload byte-for-byte matches staged launcher, Thunderbird binary and metadata')
     engine=pathlib.Path('dist/installer-engine.txt').read_text('utf-8').strip()
-    assert engine==('independent NSIS (not official PortableApps.com Installer)' if args.independent else 'official PortableApps.com Installer 3.9.22'),engine
+    assert engine==('independent NSIS (not official PortableApps.com Installer)' if args.independent else 'official PortableApps.com Installer 3.9.24 source-compiled'),engine
     print('PAF: valid PE and 7z archive integrity, exact staged payload, explicitly recorded engine; NOT GUI-install tested')
 print('Static stage/ZIP validation passed, Windows PE headers verified; no GUI claim')

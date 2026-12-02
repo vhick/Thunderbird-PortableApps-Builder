@@ -1,7 +1,7 @@
 """Build a safe PortableApps stage and ready-to-extract ZIP from verified binaries."""
 import configparser,hashlib,json,pathlib,shutil,zipfile
 from xml.sax.saxutils import escape
-ROOT=pathlib.Path('stage/ThunderbirdPortable')
+ROOT=pathlib.Path('stage/ThunderbirdPortable.gh')
 meta=json.loads(pathlib.Path('work/source.json').read_text('utf-8'))
 targets=json.loads(pathlib.Path('work/targets.json').read_text('utf-8'))
 source=pathlib.Path('work/extracted')
@@ -55,7 +55,7 @@ info=ROOT/'App/AppInfo';info.mkdir(parents=True)
 for filename in ['appicon.ico','appicon_16.png','appicon_32.png','appicon_75.png','appicon_128.png','appicon_256.png']:
     shutil.copy2(pathlib.Path('work/icons')/filename,info/filename)
 version_bits=(meta['version'].split('.')+['0']*4)[:4]
-version_bits[-1]='7'  # builder revision 7; four-part PortableApps package version
+version_bits[-1]='8'  # builder revision 8; four-part PortableApps package version
 package_version='.'.join(version_bits)
 # Required official metadata: the homepage points to this independent builder, not an endorsed Thunderbird product.
 import os,re
@@ -67,8 +67,8 @@ Type=PortableApps.comFormat
 Version=3.9
 
 [Details]
-Name=Thunderbird Portable (Independent Build)
-AppID=ThunderbirdPortable-vhick
+Name=Thunderbird Portable (GitHub Build)
+AppID=ThunderbirdPortable.gh
 BaseAppName=Thunderbird
 Publisher=MZLA Technologies Corporation (Thunderbird) & independent community wrapper
 Homepage={homepage}
@@ -85,7 +85,7 @@ CommercialUse=true
 
 [Version]
 PackageVersion={package_version}
-DisplayVersion={meta['version']} Independent r7
+DisplayVersion={meta['version']} Independent r8
 
 [Dependencies]
 Requires64bitOS=true
@@ -96,7 +96,10 @@ Icons=1
 Start=ThunderbirdPortable.exe
 '''
 (info/'appinfo.ini').write_text(ini,encoding='utf-8',newline='\r\n')
-(info/'installer.ini').write_text('[MainDirectories]\nRemoveAppDirectory=true\nRemoveDataDirectory=false\nRemoveOtherDirectory=true\n',encoding='utf-8',newline='\r\n')
+# Shared official generator reads Other/Source/installer.ini, not AppInfo.
+# Data is excluded by the packager and the vendor template preserves it.
+installer_ini='[MainDirectories]\nRemoveAppDirectory=true\nRemoveOtherDirectory=true\n[CheckRunning]\nCloseEXE=ThunderbirdPortable.exe\nCloseName=Thunderbird Portable\n'
+(info/'installer.ini').write_text(installer_ini,encoding='utf-8',newline='\r\n')
 (ROOT/'Data/profile').mkdir(parents=True)
 (ROOT/'Data/temp').mkdir()
 (ROOT/'Data/settings').mkdir()
@@ -105,6 +108,12 @@ Start=ThunderbirdPortable.exe
 (ROOT/'Data/plugins').mkdir()
 # No import or overwrite of existing host profiles.
 other=ROOT/'Other/Source';other.mkdir(parents=True)
+(other/'installer.ini').write_text(installer_ini,encoding='utf-8',newline='\r\n')
+# The shared official engine requires real application-specific root help.html.
+help_html=f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Thunderbird Portable (GitHub Build)</title></head><body><h1>Thunderbird Portable (GitHub Build)</h1><p>Launch ThunderbirdPortable.exe. Your profile is stored in Data/profile. Close Thunderbird and back up Data before updating. Obtain updates only from the <a href="{escape(homepage)}/releases">independent builder releases</a>. Do not install over official Thunderbird Portable. TraceGuard session logs are in Data/TraceGuard/logs.</p><p>Thunderbird is provided by MZLA Technologies Corporation. This independent wrapper is not endorsed by Mozilla or PortableApps.com. <a href="https://support.mozilla.org/products/thunderbird">Thunderbird support</a>.</p></body></html>'''
+(ROOT/'help.html').write_text(help_html,encoding='utf-8')
+# Independent shared NSIS includes App and Other, not arbitrary root HTML.
+(other/'help.html').write_text(help_html,encoding='utf-8')
 shutil.copy2('LICENSE-LAUNCHER.txt',other/'LICENSE-LAUNCHER.txt')
 shutil.copy2('launcher/ThunderbirdPortable.cpp',other/'ThunderbirdPortable.cpp')
 shutil.copy2('launcher/TraceGuard.h',other/'TraceGuard.h')

@@ -1,7 +1,7 @@
 # Real Windows executable and child process check in an isolated COPY of the stage.
 # No test profile or location marker ever leaks into the distributed ZIP/PAF stage.
 $ErrorActionPreference='Stop'
-$source=(Resolve-Path 'stage/ThunderbirdPortable').Path
+$source=(Resolve-Path 'stage/ThunderbirdPortable.gh').Path
 $target=Join-Path $env:RUNNER_TEMP 'ThunderbirdPortable-LaunchSmoke'
 if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
 Copy-Item -LiteralPath $source -Destination $target -Recurse -Force

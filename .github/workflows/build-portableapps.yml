@@ -1,4 +1,4 @@
-name: Build Thunderbird Portable (Independent Build) (official PAF, independent fallback, ZIP)
+name: Build Thunderbird Portable (Independent Build) (shared package builder, ZIP)
 
 on:
   workflow_dispatch:
@@ -66,9 +66,12 @@ jobs:
           REQUESTED_VERSION: ${{ inputs.version }}
         run: python scripts/resolve.py --version "$env:REQUESTED_VERSION"
 
-      - name: Verify exact shared publisher action contract
+      - name: Verify exact shared action contracts
         shell: pwsh
-        run: python scripts/verify_publisher.py
+        run: |
+          python scripts/verify_publisher.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/verify_packager.py
 
       - name: Skip complete immutable existing release
         id: existing
@@ -126,54 +129,71 @@ jobs:
           python scripts/validate.py
           if ($LASTEXITCODE -ne 0) { throw 'Portable ZIP verification failed. Publishing is blocked.' }
 
-      - name: Generate official-tool PAF, diagnose bounded failures, and optionally build independent NSIS
+      - name: Compile official-source PAF through shared Package Builder v1.1.0
+        id: official
+        if: steps.existing.outputs.skip != 'true'
+        continue-on-error: true
+        uses: vhick/Portable-Package-Builder@v1.1.0
+        with:
+          source-dir: stage/ThunderbirdPortable.gh
+          output-dir: work/shared-official
+          engine: official
+          running-exe: 'App\Thunderbird\thunderbird.exe'
+          timeout-seconds: '900'
+          package-revision: r8
+
+      - name: Independently verify official PAF and normalize filename
+        id: official_verify
+        if: steps.existing.outputs.skip != 'true' && steps.official.outcome == 'success'
+        continue-on-error: true
+        shell: pwsh
+        env:
+          SHARED_FILE: ${{ steps.official.outputs.official-installer-file }}
+          SHARED_SHA: ${{ steps.official.outputs.official-installer-sha256 }}
+          SHARED_ID: ${{ steps.official.outputs.app-id }}
+        run: python scripts/accept_shared_installer.py --engine official
+
+      - name: Compile labeled independent NSIS fallback through shared Package Builder
+        id: independent
+        if: steps.existing.outputs.skip != 'true' && steps.official_verify.outcome != 'success' && inputs.allow_independent_nsis_fallback
+        continue-on-error: true
+        uses: vhick/Portable-Package-Builder@v1.1.0
+        with:
+          source-dir: stage/ThunderbirdPortable.gh
+          output-dir: work/shared-independent
+          engine: custom-nsis
+          running-exe: 'App\Thunderbird\thunderbird.exe'
+          timeout-seconds: '900'
+          package-revision: r8
+
+      - name: Independently verify fallback PAF and normalize filename
+        id: independent_verify
+        if: steps.existing.outputs.skip != 'true' && steps.independent.outcome == 'success'
+        continue-on-error: true
+        shell: pwsh
+        env:
+          SHARED_FILE: ${{ steps.independent.outputs.custom-installer-file }}
+          SHARED_SHA: ${{ steps.independent.outputs.custom-installer-sha256 }}
+          SHARED_ID: ${{ steps.independent.outputs.app-id }}
+        run: python scripts/accept_shared_installer.py --engine custom-nsis
+
+      - name: Record verified installer engine or explicit ZIP-only fallback
         id: paf
         if: steps.existing.outputs.skip != 'true'
         shell: pwsh
         env:
-          ALLOW_INDEPENDENT_NSIS: ${{ inputs.allow_independent_nsis_fallback }}
+          OFFICIAL_RESULT: ${{ steps.official_verify.outcome }}
+          INDEPENDENT_RESULT: ${{ steps.independent_verify.outcome }}
         run: |
-          # An error in the optional official PAF build must never prevent the verified ZIP release.
-          # Keep the engine provenance explicit: official, independent, or ziponly.
           $engine = 'ziponly'
-          $PSNativeCommandUseErrorActionPreference = $false
-          python scripts/build_paf.py
-          $officialExit = $LASTEXITCODE
-          if ($officialExit -eq 0) {
-            python scripts/validate.py --paf
-            if ($LASTEXITCODE -eq 0) { $engine = 'official' }
-            else { Write-Warning 'The official PAF payload did not match the staged application.' }
-          } else {
-            Write-Warning "Official vendor compiler unavailable/blocked (exit $officialExit)."
-          }
-          if ($engine -ne 'official') {
-            $targets = Get-Content 'work/targets.json' -Raw | ConvertFrom-Json
-            $officialPath = Join-Path 'dist' $targets.paf
-            if (Test-Path -LiteralPath $officialPath) { Remove-Item -LiteralPath $officialPath -Force }
-            if ($env:ALLOW_INDEPENDENT_NSIS -eq 'true') {
-              Write-Host 'Attempting explicitly requested INDEPENDENT NSIS fallback, never labeled official.'
-              python scripts/build_independent_nsis.py
-              if ($LASTEXITCODE -eq 0) {
-                python scripts/validate.py --paf --independent
-                if ($LASTEXITCODE -eq 0) { $engine = 'independent' }
-              }
-              if ($engine -ne 'independent') {
-                Write-Warning 'Independent installer missing or invalid. ZIP-only fallback will publish.'
-                $independentPath = Join-Path 'dist' $targets.paf_independent
-                if (Test-Path -LiteralPath $independentPath) { Remove-Item -LiteralPath $independentPath -Force }
-              }
-            }
-          }
-          Write-Host "Final packaging engine: $engine"
+          if ($env:OFFICIAL_RESULT -eq 'success') { $engine = 'official' }
+          elseif ($env:INDEPENDENT_RESULT -eq 'success') { $engine = 'independent' }
+          $targets = Get-Content 'work/targets.json' -Raw | ConvertFrom-Json
+          $keep = if ($engine -eq 'official') { $targets.paf } elseif ($engine -eq 'independent') { $targets.paf_independent } else { '' }
+          Get-ChildItem -LiteralPath 'dist' -File -Filter '*.paf.exe' | Where-Object Name -ne $keep | Remove-Item -Force
+          if ($keep -and -not (Test-Path -LiteralPath (Join-Path 'dist' $keep))) { throw 'Verified installer missing' }
           "engine=$engine" >> $env:GITHUB_OUTPUT
-          if ($engine -eq 'official') {
-            'PASS: Official PortableApps.com Installer produced a statically verified PAF. Interactive install remains untested.' >> $env:GITHUB_STEP_SUMMARY
-          } elseif ($engine -eq 'independent') {
-            'FALLBACK: Independent NSIS PAF-style installer (NOT official PortableApps.com Installer), plus verified ZIP. Manual PAF install/upgrade not tested.' >> $env:GITHUB_STEP_SUMMARY
-          } else {
-            'FALLBACK: Only the verified EXE-based PortableApps ZIP will publish. No PAF was verified.' >> $env:GITHUB_STEP_SUMMARY
-          }
-          exit 0
+          "Packaging result: $engine. Interactive installation and updater exclusion require manual validation." >> $env:GITHUB_STEP_SUMMARY
 
       - name: Choose release files and immutable tag for actual installer engine
         id: selection

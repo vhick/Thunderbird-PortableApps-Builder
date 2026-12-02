@@ -19,15 +19,13 @@ assert (root/'tests/traceguard_fixture.cpp').is_file()
 assert 'test_traceguard.ps1' in wf
 assert 'DisableAppUpdate' in (root/'scripts/package.py').read_text('utf-8')
 assert (root/'scripts/compile-launcher.cmd').is_file()
-assert (root/'installer/ThunderbirdPortable.nsi').is_file()
-assert (root/'scripts/build_independent_nsis.py').is_file()
 assert 'work/icons' in (root/'scripts/package.py').read_text('utf-8')
 assert r'work\\icons\\appicon.ico' in (root/'launcher/launcher.rc').read_text('utf-8')
 assert 'Homepage={homepage}' in (root/'scripts/package.py').read_text('utf-8')
 assert (root/'scripts/prepare_icons.py').is_file() and (root/'scripts/test_icons.py').is_file()
 assert 'prepare_icons.py --verify-launcher' in wf
 assert 'python scripts/prepare_icons.py' in wf
-for name in ['resolve.py','download.py','extract_thunderbird.py','build_paf.py','validate.py','package.py','verify_publisher.py','confirm_release.py','check_existing.py']:
+for name in ['resolve.py','download.py','extract_thunderbird.py','accept_shared_installer.py','validate.py','package.py','verify_publisher.py','confirm_release.py','check_existing.py']:
     assert (root/'scripts'/name).is_file()
 print('PASS: static builder inventory, launcher behavior references, upstream Thunderbird icons and publisher integration')
 
@@ -35,20 +33,22 @@ print('PASS: static builder inventory, launcher behavior references, upstream Th
 from pathlib import Path
 import ast
 source=(root/'scripts/resolve.py').read_text('utf-8')
-assert "ThunderbirdPortable_" in source and "-r7" in source
+assert "ThunderbirdPortable.gh_" in source and "-r8" in source
 assert "ThunderbirdPortable" in (root/'scripts/package.py').read_text('utf-8')
 assert "Start=ThunderbirdPortable.exe" in (root/'scripts/package.py').read_text('utf-8')
-assert "AppID=ThunderbirdPortable-vhick" in (root/'scripts/package.py').read_text('utf-8')
-for sourcefile in [root/'launcher/ThunderbirdPortable.cpp',root/'scripts/build_launcher.ps1',root/'scripts/compile-launcher.cmd',root/'scripts/smoke.ps1',root/'scripts/build_paf.py',root/'scripts/validate.py',root/'scripts/prepare_icons.py',root/'scripts/build_independent_nsis.py',root/'installer/ThunderbirdPortable.nsi']:
+assert wf.count('uses: vhick/Portable-Package-Builder@v1.1.0')==2
+assert wf.count('source-dir: stage/ThunderbirdPortable.gh')==2
+assert 'engine: official' in wf and 'engine: custom-nsis' in wf
+assert 'help.html' in (root/'scripts/package.py').read_text('utf-8')
+assert (root/'scripts/verify_packager.py').is_file()
+assert "AppID=ThunderbirdPortable.gh" in (root/'scripts/package.py').read_text('utf-8')
+for sourcefile in [root/'launcher/ThunderbirdPortable.cpp',root/'scripts/build_launcher.ps1',root/'scripts/compile-launcher.cmd',root/'scripts/smoke.ps1',root/'scripts/accept_shared_installer.py',root/'scripts/validate.py',root/'scripts/prepare_icons.py']:
     assert sourcefile.exists(), sourcefile
     assert 'ThunderbirdCommunityPortable' not in sourcefile.read_text('utf-8'), sourcefile
-nsis=(root/'installer/ThunderbirdPortable.nsi').read_text('utf-8')
-assert 'ReadINIStr $R3' in nsis and 'AppID' in nsis and 'ThunderbirdPortable-vhick' in nsis
-assert 'ThunderbirdPortable.exe' in nsis
 assert 'mail/branding/thunderbird/messengerWindow.ico' in (root/'scripts/prepare_icons.py').read_text('utf-8')
 assert 'appicon_256.png' in (root/'scripts/package.py').read_text('utf-8')
 assert 'assets/appicon.ico' not in (root/'scripts/package.py').read_text('utf-8')
-print('PASS: r7 canonical ThunderbirdPortable stage/EXE/AppID/installer names and official artwork')
+print('PASS: r8 distinct ThunderbirdPortable stage/EXE/AppID/installer names and official artwork')
 
 # r7: Stormhen-derived prevention and safe LocalLow coexistence.
 assert 'roots.localLow/L"Thunderbird"' in (root/'launcher/TraceGuard.h').read_text('utf-8')
